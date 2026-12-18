@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>CubeCraft — мой мир</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#87ceeb;font-family:Arial,sans-serif;touch-action:none}
+#game{display:block;width:100%;height:100%}#hud{position:fixed;inset:0;pointer-events:none;color:white;text-shadow:1px 2px 3px #222}
+#top{position:absolute;top:12px;left:12px;background:#0006;padding:8px 12px;border-radius:8px;font-size:14px}
+#cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:25px;font-weight:bold}
+#hotbar{position:absolute;bottom:15px;left:50%;transform:translateX(-50%);display:flex;gap:5px}
+.slot{width:48px;height:48px;border:2px solid #ddd;background:#333a;border-radius:5px;display:grid;place-items:center;font-size:11px;position:relative}
+.slot.sel{border:3px solid #fff;background:#777b}.swatch{width:22px;height:22px;border:1px solid #fff8}
+#help{position:absolute;bottom:75px;left:50%;transform:translateX(-50%);background:#0008;padding:6px 10px;border-radius:7px;font-size:12px;white-space:nowrap}
+#mobile{display:none;pointer-events:none}.pad{position:absolute;bottom:25px;width:132px;height:132px;border-radius:50%;background:#0003;border:2px solid #fff7;pointer-events:auto;touch-action:none}
+#stick{left:18px}.nub{position:absolute;width:52px;height:52px;border-radius:50%;background:#fff9;left:38px;top:38px}
+#actions{position:absolute;right:16px;bottom:26px;display:grid;grid-template-columns:58px 58px;gap:9px;pointer-events:auto}
+.act{height:58px;border-radius:50%;border:2px solid #fff9;background:#2229;color:white;font-size:12px;touch-action:none}
+#jump{grid-column:2}.act:active{background:#fff7;color:#222}
+@media(pointer:coarse){#mobile{display:block}#help{display:none}#hotbar{bottom:8px}.slot{width:39px;height:42px}.pad{width:116px;height:116px}.nub{left:31px;top:31px;width:50px;height:50px}}
+#start{position:fixed;inset:0;display:grid;place-items:center;background:#0008;color:white;z-index:5}
+.panel{max-width:420px;margin:20px;padding:24px;background:#263b2b;border:3px solid #b8a36a;border-radius:12px;text-align:center;box-shadow:0 8px 30px #0008}
+.panel h1{margin:0 0 8px;font-size:30px}.panel p{line-height:1.45}
+button{cursor:pointer}#go{padding:12px 24px;border:0;border-radius:8px;background:#79bd45;color:#10200c;font-size:18px;font-weight:bold}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+ <div id="top">🌳 CubeCraft · День 1<br><span id="coords">X: 0  Y: 0  Z: 0</span><br><span id="count">Блоков: 0</span></div>
+ <div id="cross">+</div><div id="hotbar"></div>
+ <div id="help">WASD — движение · мышь — обзор · Space — прыжок · ЛКМ — сломать · ПКМ — поставить · 1–5 — блок</div>
+ <div id="mobile">
+  <div id="stick" class="pad"><div class="nub"></div></div>
+  <div id="actions"><button class="act" id="break">ЛОМАТЬ</button><button class="act" id="place">СТАВИТЬ</button><button class="act" id="jump">ПРЫЖОК</button></div>
+ </div>
+</div>
+<div id="start"><div class="panel"><h1>⛏️ CubeCraft</h1><p>Твой собственный кубический мир уже готов. Исследуй лес, добывай блоки и строй что угодно!</p><p><b>Компьютер:</b> WASD, мышь, Space, ЛКМ и ПКМ.<br><b>iPhone:</b> левый джойстик, свайп по экрану и кнопки справа.</p><button id="go">ВОЙТИ В МИР</button></div></div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const canvas=document.querySelector('#game');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:false});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x87ceeb);scene.fog=new THREE.Fog(0x87ceeb,24,65);
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.1,1000);
+const player={x:0,y:3,z:5,vy:0,yaw:0,pitch:0,onGround:false};
+const hemi=new THREE.HemisphereLight(0xd9efff,0x657044,2.0);scene.add(hemi);
+const sun=new THREE.DirectionalLight(0xfff1cf,2.2);sun.position.set(-25,45,20);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);scene.add(sun);
+const geo=new THREE.BoxGeometry(1,1,1);
+const mats={
+ grass:new THREE.MeshLambertMaterial({color:0x62a83b}),dirt:new THREE.MeshLambertMaterial({color:0x79502e}),
+ stone:new THREE.MeshLambertMaterial({color:0x858585}),wood:new THREE.MeshLambertMaterial({color:0x8b5a2b}),
+ leaves:new THREE.MeshLambertMaterial({color:0x286b32}),sand:new THREE.MeshLambertMaterial({color:0xd9c27b})
+};
+const blocks=new Map();let total=0;
+const key=(x,y,z)=>`${x},${y},${z}`;
+function addBlock(x,y,z,type,update=true){const k=key(x,y,z);if(blocks.has(k))return false;
+ const m=new THREE.Mesh(geo,mats[type]||mats.dirt);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;m.userData={x,y,z,type};scene.add(m);blocks.set(k,m);total++;return true;}
+function removeBlock(x,y,z){const k=key(x,y,z),m=blocks.get(k);if(!m)return false;scene.remove(m);blocks.delete(k);total--;inventory[selected]++;renderBar();return true;}
+const heightAt=(x,z)=>{let h=Math.sin(x*.23)*1.2+Math.cos(z*.19)*1.1+Math.sin((x+z)*.12)*.7;return Math.floor(h*.65);};
+for(let x=-25;x<=25;x++)for(let z=-25;z<=25;z++){
+ const h=heightAt(x,z);for(let y=-3;y<=h;y++)addBlock(x,y,z,y===h?'grass':y>=h-2?'dirt':'stone');
+ if(Math.abs(x)>3&&Math.abs(z)>3&&Math.random()<.035){let ty=h+1;for(let y=0;y<4;y++)addBlock(x,ty+y,z,'wood');for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++)for(let dy=2;dy<=4;dy++)if(Math.abs(dx)+Math.abs(dz)+(dy===4?1:0)<5&&Math.random()>.12)addBlock(x+dx,ty+dy,z+dz,'leaves');}
+}
+for(let x=-25;x<=25;x++)for(let z=-25;z<=25;z++){if((x+z)%7===0&&Math.abs(x)>5)addBlock(x,heightAt(x,z)+1,z,'sand');}
+const types=['grass','dirt','stone','wood','sand'];const labels=['Трава','Земля','Камень','Дерево','Песок'];let selected=0;
+const inventory=[12,24,16,12,10];
+function renderBar(){const bar=document.querySelector('#hotbar');bar.innerHTML='';types.forEach((t,i)=>{const s=document.createElement('div');s.className='slot'+(i===selected?' sel':'');s.innerHTML=`<div class="swatch" style="background:#${mats[t].color.getHexString()}"></div><span>${inventory[i]}</span>`;s.title=labels[i];bar.append(s);});}
+renderBar();
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code.startsWith('Digit')){let n=+e.code.slice(5)-1;if(n>=0&&n<5){selected=n;renderBar();}}});
+addEventListener('keyup',e=>keys[e.code]=false);
+let locked=false;
+document.querySelector('#go').onclick=()=>{document.querySelector('#start').style.display='none';if(matchMedia('(pointer:fine)').matches)canvas.requestPointerLock?.();};
+document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===canvas);
+document.addEventListener('mousemove',e=>{if(locked){player.yaw-=e.movementX*.002;player.pitch=Math.max(-1.45,Math.min(1.45,player.pitch-e.movementY*.002));}});
+let touchLook=null;
+canvas.addEventListener('touchstart',e=>{if(e.touches.length){const t=e.touches[e.touches.length-1];if(t.clientX>innerWidth*.35)touchLook={x:t.clientX,y:t.clientY,id:t.identifier};}},{passive:false});
+canvas.addEventListener('touchmove',e=>{if(!touchLook)return;for(const t of e.touches)if(t.identifier===touchLook.id){player.yaw-=(t.clientX-touchLook.x)*.006;player.pitch=Math.max(-1.4,Math.min(1.4,player.pitch-(t.clientY-touchLook.y)*.006));touchLook.x=t.clientX;touchLook.y=t.clientY;}},{passive:false});
+canvas.addEventListener('touchend',e=>{if(touchLook&&![...e.touches].some(t=>t.identifier===touchLook.id))touchLook=null;});
+let joy={x:0,y:0};const stick=document.querySelector('#stick'),nub=stick.querySelector('.nub');let joyId=null;
+stick.addEventListener('pointerdown',e=>{joyId=e.pointerId;stick.setPointerCapture(joyId);moveJoy(e);});
+stick.addEventListener('pointermove',e=>{if(e.pointerId===joyId)moveJoy(e);});
+function moveJoy(e){const r=stick.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,dx=e.clientX-cx,dy=e.clientY-cy,max=36,len=Math.hypot(dx,dy)||1;const x=dx/len*Math.min(max,len),y=dy/len*Math.min(max,len);nub.style.transform=`translate(${x}px,${y}px)`;joy.x=x/max;joy.y=y/max;}
+function endJoy(){joyId=null;joy={x:0,y:0};nub.style.transform='';}
+stick.addEventListener('pointerup',endJoy);stick.addEventListener('pointercancel',endJoy);
+document.querySelector('#jump').addEventListener('pointerdown',()=>{if(player.onGround)player.vy=8;});
+const ray=new THREE.Raycaster();ray.far=6;
+function target(){ray.setFromCamera(new THREE.Vector2(0,0),camera);const hits=ray.intersectObjects([...blocks.values()],false);return hits[0]||null;}
+function breakTarget(){const h=target();if(h&&h.object.userData.y>-3)removeBlock(h.object.userData.x,h.object.userData.y,h.object.userData.z);}
+function placeTarget(){const h=target();if(!h||inventory[selected]<=0)return;const p=h.object.position.clone().add(h.face.normal);const x=Math.round(p.x),y=Math.round(p.y),z=Math.round(p.z);if(Math.abs(x-player.x)<.8&&Math.abs(z-player.z)<.8&&y>player.y-1&&y<player.y+2)return;if(addBlock(x,y,z,types[selected])){inventory[selected]--;renderBar();}}
+document.querySelector('#break').addEventListener('pointerdown',breakTarget);document.querySelector('#place').addEventListener('pointerdown',placeTarget);
+addEventListener('mousedown',e=>{if(!locked)return;if(e.button===0)breakTarget();if(e.button===2)placeTarget();});
+addEventListener('contextmenu',e=>e.preventDefault());
+document.querySelector('#hotbar').addEventListener('click',e=>{const i=[...e.currentTarget.children].indexOf(e.target.closest('.slot'));if(i>=0){selected=i;renderBar();}});
+function solidAt(x,y,z){return blocks.has(key(Math.round(x),Math.round(y),Math.round(z)));}
+function update(dt){let f=0,s=0;if(keys.KeyW)f++;if(keys.KeyS)f--;if(keys.KeyD)s++;if(keys.KeyA)s--;f+=-joy.y;s+=joy.x;
+ const len=Math.hypot(f,s)||1;f/=len;s/=len;const speed=keys.ShiftLeft?8:5;
+ const dx=(Math.sin(player.yaw)*f+Math.cos(player.yaw)*s)*speed*dt;
+ const dz=(Math.cos(player.yaw)*f-Math.sin(player.yaw)*s)*speed*dt;
+ const nx=player.x+dx,nz=player.z+dz;
+ if(!solidAt(nx,player.y-.2,player.z)&&!solidAt(nx,player.y+.6,player.z))player.x=nx;
+ if(!solidAt(player.x,player.y-.2,nz)&&!solidAt(player.x,player.y+.6,nz))player.z=nz;
+ player.vy-=22*dt;let ny=player.y+player.vy*dt;
+ if(player.vy<=0&&solidAt(player.x,ny-.9,player.z)){ny=Math.floor(ny-.9)+1.9;player.vy=0;player.onGround=true;}else player.onGround=false;
+ if(ny< -8){ny=8;player.vy=0;}player.y=ny;
+ camera.position.set(player.x,player.y,player.z);camera.rotation.order='YXZ';camera.rotation.y=player.yaw;camera.rotation.x=player.pitch;
+ document.querySelector('#coords').textContent=`X: ${player.x.toFixed(1)}  Y: ${player.y.toFixed(1)}  Z: ${player.z.toFixed(1)}`;
+ document.querySelector('#count').textContent=`Блоков в мире: ${total}`;
+}
+let last=performance.now();function loop(now){requestAnimationFrame(loop);const dt=Math.min((now-last)/1000,.04);last=now;update(dt);renderer.render(scene,camera);}requestAnimationFrame(loop);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+</script>
+</body></html>
